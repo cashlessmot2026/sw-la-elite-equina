@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Check, Copy, Download, FileText, ImagePlus, Lock, MapPin, Minimize2, Share2, Truck, Upload,
+  ArrowLeft, Check, Copy, Download, FileText, ImagePlus, Lock, MapPin, Minimize2, PackageSearch, Share2, Truck, Upload,
 } from 'lucide-react';
-import { DEPARTAMENTOS, money, NATIONAL_SHIPPING, STORE_PHONE_LABEL } from '../data.js';
+import { DEPARTAMENTOS, money, phoneLabel } from '../data.js';
 import {
-  buildMessage, compressImage, dataUrlToFile, fileToDataUrl, totals, whatsappUrl,
+  buildMessage, compressImage, dataUrlToFile, fileToDataUrl, rememberOrder, totals, whatsappUrl,
 } from '../lib/order.js';
 
 const STEPS = [
@@ -16,13 +16,13 @@ const STEPS = [
 
 const EMPTY_CUSTOMER = { name: '', doc: '', phone: '', email: '', department: '', city: '', address: '', neighborhood: '', notes: '' };
 
-function Summary({ order }) {
-  const t = totals(order.items, order.national);
+function Summary({ order, shippingPrice }) {
+  const t = totals(order.items, order.national, shippingPrice);
   return (
     <div className="order-summary">
       <div className="ticket-head"><span>Ticket</span><b>{order.ticket}</b></div>
       <ul>
-        {order.items.map((i) => <li key={i.id}><span>{i.qty} × {i.name}</span><span>{money(i.price * i.qty)}</span></li>)}
+        {order.items.map((i) => <li key={`${i.tipo}:${i.id}`}><span>{i.cantidad} × {i.nombre}</span><span>{money(i.precio * i.cantidad)}</span></li>)}
       </ul>
       <div className="sum-row"><span>Subtotal</span><span>{money(t.subtotal)}</span></div>
       {order.national !== null && (
@@ -56,7 +56,8 @@ function validate(c) {
   return e;
 }
 
-export default function Checkout({ order, update, onMinimize, onCancel, onDone }) {
+export default function Checkout({ order, config, update, onMinimize, onCancel, onDone, onTrack }) {
+  const shippingPrice = Number(config.envio_nacional) || 0;
   const [errors, setErrors] = useState({});
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -65,7 +66,7 @@ export default function Checkout({ order, update, onMinimize, onCancel, onDone }
   const fileInput = useRef(null);
   const panel = useRef(null);
   const customer = order.customer || EMPTY_CUSTOMER;
-  const t = totals(order.items, order.national);
+  const t = totals(order.items, order.national, shippingPrice);
   const stepIndex = STEPS.findIndex((s) => s.id === order.step);
 
   useEffect(() => { panel.current?.scrollTo({ top: 0 }); }, [order.step]);
@@ -98,7 +99,7 @@ export default function Checkout({ order, update, onMinimize, onCancel, onDone }
 
   const copyKey = async () => {
     try {
-      await navigator.clipboard.writeText('3136202519');
+      await navigator.clipboard.writeText(String(config.pago_llave));
       setCopied(true);
       setTimeout(() => setCopied(false), 2200);
     } catch { /* el número queda visible para copiarlo a mano */ }
@@ -129,27 +130,39 @@ export default function Checkout({ order, update, onMinimize, onCancel, onDone }
     // La ventana se abre antes de esperar al servidor para que el navegador no la bloquee.
     const waWindow = window.open('', '_blank');
     let receiptUrl = order.receiptUrl || null;
+    let trackUrl = order.trackUrl || null;
+    let items = order.items;
     if (!receiptUrl) {
       try {
         const res = await fetch('/api/pedidos', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            ticket: order.ticket, createdAt: order.createdAt, items: order.items, national: order.national,
-            totals: t, customer, method: order.method, receipt: order.receipt,
+            ticket: order.ticket, createdAt: order.createdAt, national: order.national,
+            items: order.items.map((i) => ({ tipo: i.tipo, id: i.id, cantidad: i.cantidad })),
+            customer, method: order.method, receipt: order.receipt,
           }),
         });
-        if (res.ok) receiptUrl = (await res.json()).receiptUrl || null;
+        if (res.ok) {
+          const saved = await res.json();
+          receiptUrl = saved.receiptUrl || null;
+          trackUrl = saved.trackUrl || null;
+          // El servidor confirma los precios vigentes; el mensaje usa esos valores.
+          if (Array.isArray(saved.lines) && saved.lines.length) {
+            items = saved.lines.map((l) => ({ ...l, imagen: order.items.find((i) => i.id === l.id)?.imagen }));
+          }
+        }
       } catch { /* sin conexión al servidor: el comprobante se adjunta en el chat */ }
     }
-    const url = whatsappUrl(buildMessage({ ...order, customer }, receiptUrl));
+    const url = whatsappUrl(config.whatsapp, buildMessage({ ...order, items, customer }, { receiptUrl, trackUrl }, config));
     if (waWindow) waWindow.location.href = url;
     else window.location.href = url;
-    update({ step: 'enviado', receiptUrl, sentAt: new Date().toISOString() });
+    if (receiptUrl) rememberOrder(order.ticket, customer.phone);
+    update({ step: 'enviado', items, receiptUrl, trackUrl, sentAt: new Date().toISOString() });
     setBusy(false);
   };
 
-  const reopenWhatsapp = () => window.open(whatsappUrl(buildMessage({ ...order, customer }, order.receiptUrl)), '_blank');
+  const reopenWhatsapp = () => window.open(whatsappUrl(config.whatsapp, buildMessage({ ...order, customer }, { receiptUrl: order.receiptUrl, trackUrl: order.trackUrl }, config)), '_blank');
 
   const shareReceipt = async () => {
     try {
@@ -189,12 +202,12 @@ export default function Checkout({ order, update, onMinimize, onCancel, onDone }
             {order.step === 'envio' && (
               <div className="step-pane">
                 <h3>¿Tu pedido es envío nacional?</h3>
-                <p className="lead">El envío nacional llega a cualquier ciudad o municipio de Colombia y suma {money(NATIONAL_SHIPPING)} al total.</p>
+                <p className="lead">El envío nacional llega a cualquier ciudad o municipio de Colombia y suma {money(shippingPrice)} al total.</p>
                 <div className="choice-grid">
                   <button type="button" className={`choice ${order.national === true ? 'selected' : ''}`} aria-pressed={order.national === true} onClick={() => update({ national: true })}>
                     <Truck size={30} />
                     <strong>Sí, envío nacional</strong>
-                    <span>Se suman {money(NATIONAL_SHIPPING)} al pago</span>
+                    <span>Se suman {money(shippingPrice)} al pago</span>
                   </button>
                   <button type="button" className={`choice ${order.national === false ? 'selected' : ''}`} aria-pressed={order.national === false} onClick={() => update({ national: false })}>
                     <MapPin size={30} />
@@ -241,17 +254,17 @@ export default function Checkout({ order, update, onMinimize, onCancel, onDone }
                 <div className="qr-grid">
                   <article className={`qr-card ${order.method === 'nequi' ? 'selected' : ''}`}>
                     <h4>QR Nequi</h4>
-                    <img src="/images/pagos/nequi-qr.png" alt="Código QR de Nequi a nombre de Silvia Wez" />
-                    <a className="btn-chrome btn-sm" href="/images/pagos/nequi.png" download="QR-Nequi-SW-Elite-Equina.png" onClick={() => update({ method: 'nequi' })}><Download size={16} /> Descargar QR</a>
+                    <img src={config.qr_nequi} alt={`Código QR de Nequi a nombre de ${config.pago_titular}`} />
+                    <a className="btn-chrome btn-sm" href={config.qr_nequi_descarga || config.qr_nequi} download="QR-Nequi-SW-Elite-Equina.png" onClick={() => update({ method: 'nequi' })}><Download size={16} /> Descargar QR</a>
                   </article>
                   <article className={`qr-card ${order.method === 'breb' ? 'selected' : ''}`}>
                     <h4>QR Bre-B</h4>
-                    <img src="/images/pagos/bre-b-qr.png" alt="Código QR Bre-B a nombre de Silvia Wez, llave @3136202519" />
-                    <a className="btn-chrome btn-sm" href="/images/pagos/bre-b.png" download="QR-BreB-SW-Elite-Equina.png" onClick={() => update({ method: 'breb' })}><Download size={16} /> Descargar QR</a>
+                    <img src={config.qr_breb} alt={`Código QR Bre-B a nombre de ${config.pago_titular}, llave @${config.pago_llave}`} />
+                    <a className="btn-chrome btn-sm" href={config.qr_breb_descarga || config.qr_breb} download="QR-BreB-SW-Elite-Equina.png" onClick={() => update({ method: 'breb' })}><Download size={16} /> Descargar QR</a>
                   </article>
                 </div>
                 <div className="pay-key">
-                  <span>Titular <b>Silvia Wez</b> · Llave Bre-B <b>@3136202519</b></span>
+                  <span>Titular <b>{config.pago_titular}</b> · Llave Bre-B <b>@{config.pago_llave}</b></span>
                   <button type="button" className="btn-chrome btn-sm" onClick={copyKey}>{copied ? <><Check size={16} /> Copiado</> : <><Copy size={16} /> Copiar número</>}</button>
                 </div>
                 <fieldset className="method">
@@ -287,7 +300,7 @@ export default function Checkout({ order, update, onMinimize, onCancel, onDone }
                   </button>
                 )}
                 {problem && <p className="form-problem" role="alert">{problem}</p>}
-                <p className="hint">Al enviar se abre WhatsApp con tu ticket y tus datos de envío listos para la tienda ({STORE_PHONE_LABEL}). Solo tienes que tocar enviar.</p>
+                <p className="hint">Al enviar se abre WhatsApp con tu ticket y tus datos de envío listos para la tienda ({phoneLabel(config.whatsapp)}). Solo tienes que tocar enviar.</p>
                 <div className="step-actions">
                   <button type="button" className="btn-chrome" onClick={() => go('pago')}><ArrowLeft size={18} /> Ver los QR</button>
                   <button type="button" className="btn-gold btn-whatsapp" disabled={busy || !order.receipt} onClick={sendOrder}>
@@ -305,6 +318,7 @@ export default function Checkout({ order, update, onMinimize, onCancel, onDone }
                 {!order.receiptUrl && <p className="hint">Adjunta también la captura del comprobante en el chat de WhatsApp.</p>}
                 <div className="done-actions">
                   <button type="button" className="btn-gold" onClick={reopenWhatsapp}>Abrir WhatsApp otra vez</button>
+                  {order.receiptUrl && <button type="button" className="btn-chrome" onClick={() => onTrack(order.ticket, customer.phone)}><PackageSearch size={18} /> Ver el estado de mi pedido</button>}
                   {canShareFiles && <button type="button" className="btn-chrome" onClick={shareReceipt}><Share2 size={18} /> Compartir comprobante</button>}
                   <button type="button" className="btn-chrome" onClick={onDone}>Terminar y volver a la tienda</button>
                 </div>
@@ -313,7 +327,7 @@ export default function Checkout({ order, update, onMinimize, onCancel, onDone }
           </div>
 
           <aside className="checkout-side">
-            <Summary order={order} />
+            <Summary order={order} shippingPrice={shippingPrice} />
             {order.step !== 'enviado' && (
               confirmCancel ? (
                 <div className="cancel-confirm">

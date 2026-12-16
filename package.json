@@ -8,6 +8,8 @@
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
     "db:init": "wrangler d1 execute sw-elite-equina-pedidos --remote --file=./schema.sql",
+    "db:migrate": "wrangler d1 execute sw-elite-equina-pedidos --remote --file=./migrations-v2.sql",
+    "db:seed": "node scripts/seed.mjs && wrangler d1 execute sw-elite-equina-pedidos --remote --file=./seed.sql",
     "deploy": "vite build && wrangler pages deploy dist --project-name sw-la-elite-equina --branch main"
   },
   "dependencies": {

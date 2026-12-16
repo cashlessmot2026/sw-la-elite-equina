@@ -25,7 +25,7 @@ export default function Gallery({ images, name, large = false, onOpen }) {
     <div className={`gallery lux-stage ${large ? 'gallery--large' : ''}`}>
       <div className="gallery-track" ref={track} onScroll={onScroll}>
         {images.map((src, i) => (
-          <button type="button" className="gallery-slide" key={src} onClick={onOpen} tabIndex={onOpen ? 0 : -1}
+          <button type="button" className="gallery-slide" key={`${i}-${src}`} onClick={onOpen} tabIndex={onOpen ? 0 : -1}
             aria-label={onOpen ? `Ver detalles de ${name}` : undefined}>
             <img src={src} alt={`${name}, foto ${i + 1} de ${images.length}`} loading={i === 0 ? 'eager' : 'lazy'} draggable="false" />
           </button>
@@ -36,7 +36,7 @@ export default function Gallery({ images, name, large = false, onOpen }) {
         <button type="button" className="gallery-arrow gallery-arrow--next" onClick={() => go(index + 1)} aria-label="Foto siguiente"><ChevronRight size={20} /></button>
         <div className="gallery-dots">
           {images.map((src, i) => (
-            <button type="button" key={src} className={i === index ? 'active' : ''} onClick={() => go(i)} aria-label={`Ver foto ${i + 1}`} />
+            <button type="button" key={`${i}-${src}`} className={i === index ? 'active' : ''} onClick={() => go(i)} aria-label={`Ver foto ${i + 1}`} />
           ))}
         </div>
         <span className="gallery-count">{index + 1} de {images.length} fotos</span>
