@@ -5,4 +5,4 @@ pages_build_output_dir = "./dist"
 [[d1_databases]]
 binding = "DB"
 database_name = "sw-elite-equina-pedidos"
-database_id = "PENDIENTE"
+database_id = "99f69552-b3f6-4893-b9d6-3783aaf7fc54"
